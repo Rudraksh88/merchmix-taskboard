@@ -23,6 +23,10 @@
 - **Banner border.** The top border of the startup and dev-mail boxes was one column short. Fixed the width arithmetic.
 - **Validation script.** `scripts/validate.sh` failed under `set -u`: a `local` array expanded a variable declared in the same statement. Split into two statements.
 
+## Requirements I added after the first version
+
+- **`POST /tasks/unassign`.** While testing I assigned 4 tasks instead of 3 and had no way to undo it. I asked for an unassign endpoint (admin only, all or nothing, invalidates the previous assignees' caches) plus an **Unassign** button on the Admin screen. The agent implemented it with 6 new tests. The requirement is logged in the README under "Requirements beyond the spec".
+
 ## Manually changed by me
 
 <!-- Fill this in yourself before submitting: what you rewrote, renamed, restructured or decided differently from the AI output, and why. -->

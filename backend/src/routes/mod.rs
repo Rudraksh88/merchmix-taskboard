@@ -22,6 +22,7 @@ pub fn router(dev_routes: bool) -> Router<AppState> {
         .route("/users", get(users::list))
         .route("/tasks", get(tasks::list).post(tasks::create))
         .route("/tasks/assign", post(tasks::assign))
+        .route("/tasks/unassign", post(tasks::unassign))
         .route("/tasks/view-my-tasks", get(tasks::view_my_tasks))
         .route("/tasks/{id}", patch(tasks::update));
 

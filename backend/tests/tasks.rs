@@ -277,3 +277,87 @@ async fn users_filter_by_role(pool: PgPool) {
         .await
         .assert_error(StatusCode::FORBIDDEN, "forbidden");
 }
+
+// ---------- POST /tasks/unassign ----------
+
+#[sqlx::test]
+async fn unassign_clears_assignee(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (admin, _) = app.tokens().await;
+    let ids = app
+        .create_tasks(&admin, &["high", "medium", "low", "low"])
+        .await;
+    app.assign(&admin, &ids, BOND_EMAIL)
+        .await
+        .assert_status(StatusCode::OK);
+
+    let res = app.unassign(&admin, &ids[3..]).await;
+    res.assert_status(StatusCode::OK);
+    let tasks = res.body["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["id"], ids[3]);
+    assert!(tasks[0]["assigned_to"].is_null());
+
+    let all = app.get("/tasks", Some(&admin)).await;
+    let still_assigned = all.body["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["assigned_to"] == BOND_EMAIL)
+        .count();
+    assert_eq!(still_assigned, 3);
+}
+
+#[sqlx::test]
+async fn unassign_already_unassigned_task_is_ok(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (admin, _) = app.tokens().await;
+    let ids = app.create_tasks(&admin, &["low"]).await;
+    let res = app.unassign(&admin, &ids).await;
+    res.assert_status(StatusCode::OK);
+    assert!(res.body["tasks"][0]["assigned_to"].is_null());
+}
+
+#[sqlx::test]
+async fn unassign_unknown_task_is_404_and_changes_nothing(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (admin, _) = app.tokens().await;
+    let ids = app.create_tasks(&admin, &["low"]).await;
+    app.assign(&admin, &ids, BOND_EMAIL)
+        .await
+        .assert_status(StatusCode::OK);
+
+    let ghost = Uuid::new_v4().to_string();
+    app.unassign(&admin, &[ids[0].clone(), ghost])
+        .await
+        .assert_error(StatusCode::NOT_FOUND, "not_found");
+
+    let all = app.get("/tasks", Some(&admin)).await;
+    assert_eq!(all.body["tasks"][0]["assigned_to"], BOND_EMAIL);
+}
+
+#[sqlx::test]
+async fn unassign_empty_ids_is_422(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (admin, _) = app.tokens().await;
+    app.unassign(&admin, &[])
+        .await
+        .assert_error(StatusCode::UNPROCESSABLE_ENTITY, "validation_error");
+}
+
+#[sqlx::test]
+async fn unassign_forbidden_for_staff(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (admin, bond) = app.tokens().await;
+    let ids = app.create_tasks(&admin, &["low"]).await;
+    app.assign(&admin, &ids, BOND_EMAIL)
+        .await
+        .assert_status(StatusCode::OK);
+
+    let res = app.unassign(&bond, &ids).await;
+    res.assert_error(StatusCode::FORBIDDEN, "forbidden");
+    assert_eq!(
+        res.body["error"]["message"],
+        "Only admins can unassign tasks"
+    );
+}

@@ -124,6 +124,18 @@ pub async fn assign(conn: &mut PgConnection, ids: &[Uuid], assignee_id: Uuid) ->
     Ok(result.rows_affected())
 }
 
+/// Clears the assignee; tasks that are already unassigned keep their `updated_at`.
+pub async fn unassign(conn: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<u64> {
+    let result = sqlx::query(
+        "UPDATE tasks SET assigned_to_id = NULL, updated_at = now()
+         WHERE id = ANY($1) AND assigned_to_id IS NOT NULL",
+    )
+    .bind(ids)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 pub async fn update(
     db: impl PgExecutor<'_>,
     id: Uuid,

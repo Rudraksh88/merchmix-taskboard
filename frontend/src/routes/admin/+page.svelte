@@ -18,7 +18,7 @@
 
 	let selected = $state<string[]>([]);
 	let assignee = $state('');
-	let pending = $state(false);
+	let pending = $state<'assign' | 'unassign' | null>(null);
 	let error = $state<string | null>(null);
 </script>
 
@@ -52,18 +52,22 @@
 					method="POST"
 					action="?/assign"
 					class="flex flex-wrap items-center gap-2"
-					use:enhance={() => {
-						pending = true;
+					use:enhance={({ submitter }) => {
+						pending = submitter?.hasAttribute('formaction') ? 'unassign' : 'assign';
 						error = null;
 						return async ({ result, update }) => {
-							pending = false;
+							pending = null;
 							if (result.type === 'failure') {
 								error = describeError((result.data as { error: ActionError }).error);
 								return;
 							}
 							if (result.type === 'success') {
-								const d = result.data as { assigned: number; assignee: string };
-								toast.success(`Assigned ${d.assigned} task(s) to ${d.assignee}`);
+								const d = result.data as { assigned?: number; assignee?: string; unassigned?: number };
+								toast.success(
+									d.unassigned !== undefined
+										? `Unassigned ${d.unassigned} task(s)`
+										: `Assigned ${d.assigned} task(s) to ${d.assignee}`
+								);
 								selected = [];
 							}
 							await update({ reset: false });
@@ -82,9 +86,13 @@
 							{/each}
 						</Select.Content>
 					</Select.Root>
-					<Button type="submit" disabled={pending || !selected.length || !assignee}>
-						{#if pending}<Loader2Icon class="animate-spin" />{/if}
+					<Button type="submit" disabled={!!pending || !selected.length || !assignee}>
+						{#if pending === 'assign'}<Loader2Icon class="animate-spin" />{/if}
 						Assign
+					</Button>
+					<Button type="submit" formaction="?/unassign" variant="outline" disabled={!!pending || !selected.length}>
+						{#if pending === 'unassign'}<Loader2Icon class="animate-spin" />{/if}
+						Unassign
 					</Button>
 				</form>
 				{#if !staffRes.ok}

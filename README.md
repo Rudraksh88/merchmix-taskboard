@@ -24,6 +24,7 @@ API request log (the server's terminal output during `scripts/validate.sh`):
 - [Architecture](#architecture)
 - [Design decisions](#design-decisions)
 - [Configuration](#configuration)
+- [Requirements beyond the spec](#requirements-beyond-the-spec)
 - [Known limitations](#known-limitations)
 
 ## Stack
@@ -132,6 +133,8 @@ Swagger UI (`http://localhost:8080/docs`) covers the same flow: run login and ve
 4. Log out. Sign in as **James Bond (staff)** the same way. You land on **My tasks**, which shows 3 tasks and *Cache MISS*. Click **Refresh** and it shows *Cache HIT*.
 5. Click **New task** and submit. The dialog shows "403 Forbidden — Only admins can create tasks", returned by the API.
 
+If you assign the wrong tasks while testing, tick them on **Admin** and click **Unassign**, or call `POST /tasks/unassign`. For a clean run with exactly 5 tasks, `POST /dev/reset` first; `scripts/validate.sh` does this.
+
 ## Final `GET /tasks/view-my-tasks` response
 
 Second call as James Bond, captured from `scripts/validate.sh`:
@@ -200,8 +203,8 @@ Each `#[sqlx::test]` creates a fresh, migrated database, then drives the real ro
 | unit (`src/**`) | 20 | password hashing, OTP generate/hash/verify, JWT issue/verify/expiry, cache TTL + invalidation, input validation, log formatting |
 | `tests/workflow.rs` | 1 | the full 11-step validation flow |
 | `tests/auth.rs` | 17 | seed idempotency + Argon2id storage; login creates a challenge and returns no JWT, stores only the code hash; wrong password and unknown email give the same 401; correct, wrong, reused, expired and cross-challenge codes; lockout after 5 wrong codes; `/auth/me` with missing, garbage and tampered tokens |
-| `tests/tasks.rs` | 19 | create (defaults, validation, staff 403 even with a bad body); list; all-or-nothing assign (404s, empty ids); PATCH rules for admin and staff; `/users` filter |
-| `tests/cache.rs` | 8 | MISS then HIT plus `x-cache` header; per-user isolation; invalidation on assign, PATCH and reassign (both users); dev reset |
+| `tests/tasks.rs` | 24 | create (defaults, validation, staff 403 even with a bad body); list; all-or-nothing assign and unassign (404s, empty ids, staff 403, idempotent unassign); PATCH rules for admin and staff; `/users` filter |
+| `tests/cache.rs` | 9 | MISS then HIT plus `x-cache` header; per-user isolation; invalidation on assign, unassign, PATCH and reassign (both users); dev reset |
 | `tests/system.rs` | 7 | health, JSON 404, dev routes hidden when disabled, email log filter, OpenAPI doc, `x-request-id` |
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` against a Postgres service, then `pnpm check`, `pnpm test` and `pnpm build`.
@@ -254,7 +257,7 @@ Request flow: Browser → SvelteKit server (form actions and `load`) → `apiFet
 **Caching**
 - The cache key is `taskboard:my-tasks:{user_id}`, with a TTL (default 300 s) and the JSON snapshot `{user, tasks, summary}`.
 - `cache.hit` and the `x-cache` header report the source.
-- Assigning tasks invalidates the new assignee **and** every previous assignee. A PATCH invalidates the task's assignee. Dev reset clears all entries.
+- Assigning tasks invalidates the new assignee **and** every previous assignee. Unassigning invalidates every previous assignee. A PATCH invalidates the task's assignee. Dev reset clears all entries.
 - Cache errors are logged and treated as misses, so a Redis outage degrades performance but not correctness.
 
 **Errors**
@@ -289,6 +292,17 @@ See `backend/.env.example` and `frontend/.env.example`.
 | `CORS_ORIGINS` | `http://localhost:5173` | allowed browser origins |
 | `LOG_FORMAT` | `pretty` | `pretty` or `json` |
 | `API_BASE_URL` (frontend) | `http://localhost:8080` | where the BFF reaches the API |
+
+## Requirements beyond the spec
+
+Endpoints added on top of the assignment's required API, and why.
+
+| Date | Endpoint | Requirement | Reason |
+| --- | --- | --- | --- |
+| 2026-12-02 | `POST /tasks/unassign` (admin) | Admins can clear the assignee of selected tasks, all or nothing. The staff caller gets `403`, unknown ids `404`, and every affected user's task cache is invalidated. Exposed in the UI as **Unassign** on the Admin screen. | While testing, 4 tasks were assigned instead of 3, and there was no way to undo an assignment short of resetting all data. |
+| 2026-12-02 | `GET /tasks`, `GET /users?role=staff` (admin) | List all tasks and staff users. | The admin screen needs them to pick tasks and an assignee. |
+| 2026-12-02 | `PATCH /tasks/{id}` | Admin edits any field; staff change only the status of their own tasks. | The spec requires cache invalidation "when tasks are assigned or updated", so an update path has to exist. |
+| 2026-12-02 | `GET /auth/me`, `POST /dev/reset`, `GET /health` | Session lookup, dev data reset, liveness. | Frontend session handling, repeatable validation runs, ops. |
 
 ## Known limitations
 

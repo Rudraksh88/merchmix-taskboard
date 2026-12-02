@@ -13,7 +13,8 @@ use crate::{
     },
     dto::{
         AssignTasksRequest, AssignTasksResponse, CreateTaskRequest, MyTasksResponse,
-        MyTasksSnapshot, MyTasksSummary, MyTasksUser, TaskDto, UpdateTaskRequest,
+        MyTasksSnapshot, MyTasksSummary, MyTasksUser, TaskDto, UnassignTasksRequest,
+        UpdateTaskRequest,
     },
     error::{AppError, AppResult},
     models::{TaskPriority, TaskStatus},
@@ -23,6 +24,7 @@ use crate::{
 
 pub const CREATE_FORBIDDEN: &str = "Only admins can create tasks";
 pub const ASSIGN_FORBIDDEN: &str = "Only admins can assign tasks";
+pub const UNASSIGN_FORBIDDEN: &str = "Only admins can unassign tasks";
 pub const LIST_FORBIDDEN: &str = "Only admins can list all tasks";
 pub const MAX_ASSIGN_BATCH: usize = 100;
 
@@ -67,8 +69,54 @@ pub async fn assign(
     req: AssignTasksRequest,
 ) -> AppResult<AssignTasksResponse> {
     actor.require_admin(ASSIGN_FORBIDDEN)?;
+    let ids = normalize_task_ids(req.task_ids)?;
 
-    let mut ids = req.task_ids;
+    let email = validate::email(&req.assignee_email)?;
+    let assignee = users::find_by_email(&state.db, &email)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("User {email} not found")))?;
+
+    let mut tx = state.db.begin().await?;
+    let current = task_db::lock_for_assignment(&mut tx, &ids).await?;
+    ensure_all_found(&ids, &current)?;
+    task_db::assign(&mut tx, &ids, assignee.id).await?;
+    tx.commit().await?;
+
+    let affected: HashSet<Uuid> = previous_assignees(current).chain([assignee.id]).collect();
+    state.cache.invalidate_my_tasks(affected).await;
+
+    let tasks = task_db::list_by_ids(&state.db, &ids).await?;
+    Ok(AssignTasksResponse {
+        assignee: assignee.into(),
+        tasks,
+    })
+}
+
+/// Clears the assignee of every listed task, all or nothing, then invalidates the
+/// task cache of everyone who lost a task. Already-unassigned tasks are left as is.
+pub async fn unassign(
+    state: &AppState,
+    actor: &AuthUser,
+    req: UnassignTasksRequest,
+) -> AppResult<Vec<TaskDto>> {
+    actor.require_admin(UNASSIGN_FORBIDDEN)?;
+    let ids = normalize_task_ids(req.task_ids)?;
+
+    let mut tx = state.db.begin().await?;
+    let current = task_db::lock_for_assignment(&mut tx, &ids).await?;
+    ensure_all_found(&ids, &current)?;
+    task_db::unassign(&mut tx, &ids).await?;
+    tx.commit().await?;
+
+    let affected: HashSet<Uuid> = previous_assignees(current).collect();
+    state.cache.invalidate_my_tasks(affected).await;
+
+    Ok(task_db::list_by_ids(&state.db, &ids).await?)
+}
+
+/// Sorts and dedupes ids (sorted ids also give a consistent row-lock order) and
+/// enforces the batch bounds.
+fn normalize_task_ids(mut ids: Vec<Uuid>) -> AppResult<Vec<Uuid>> {
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
@@ -81,41 +129,28 @@ pub async fn assign(
             "task_ids may contain at most {MAX_ASSIGN_BATCH} ids"
         )));
     }
+    Ok(ids)
+}
 
-    let email = validate::email(&req.assignee_email)?;
-    let assignee = users::find_by_email(&state.db, &email)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("User {email} not found")))?;
-
-    let mut tx = state.db.begin().await?;
-    let current = task_db::lock_for_assignment(&mut tx, &ids).await?;
-    if current.len() != ids.len() {
-        let found: HashSet<Uuid> = current.iter().map(|(id, _)| *id).collect();
-        let missing: Vec<String> = ids
-            .iter()
-            .filter(|id| !found.contains(id))
-            .map(Uuid::to_string)
-            .collect();
-        return Err(AppError::NotFound(format!(
-            "Task(s) not found: {}",
-            missing.join(", ")
-        )));
+/// `404` naming every requested id that does not exist.
+fn ensure_all_found(ids: &[Uuid], locked: &[(Uuid, Option<Uuid>)]) -> AppResult<()> {
+    if locked.len() == ids.len() {
+        return Ok(());
     }
-    task_db::assign(&mut tx, &ids, assignee.id).await?;
-    tx.commit().await?;
-
-    let affected: HashSet<Uuid> = current
-        .into_iter()
-        .filter_map(|(_, previous)| previous)
-        .chain([assignee.id])
+    let found: HashSet<Uuid> = locked.iter().map(|(id, _)| *id).collect();
+    let missing: Vec<String> = ids
+        .iter()
+        .filter(|id| !found.contains(id))
+        .map(Uuid::to_string)
         .collect();
-    state.cache.invalidate_my_tasks(affected).await;
+    Err(AppError::NotFound(format!(
+        "Task(s) not found: {}",
+        missing.join(", ")
+    )))
+}
 
-    let tasks = task_db::list_by_ids(&state.db, &ids).await?;
-    Ok(AssignTasksResponse {
-        assignee: assignee.into(),
-        tasks,
-    })
+fn previous_assignees(locked: Vec<(Uuid, Option<Uuid>)>) -> impl Iterator<Item = Uuid> {
+    locked.into_iter().filter_map(|(_, previous)| previous)
 }
 
 /// Admins may change any field of any task. Staff may only change the status of a

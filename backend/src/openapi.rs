@@ -20,6 +20,7 @@ use crate::{error::ErrorBody, routes};
         routes::tasks::list,
         routes::tasks::create,
         routes::tasks::assign,
+        routes::tasks::unassign,
         routes::tasks::update,
         routes::tasks::view_my_tasks,
         routes::dev::seed_users,

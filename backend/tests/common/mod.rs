@@ -252,3 +252,14 @@ impl TestApp {
         .unwrap();
     }
 }
+
+impl TestApp {
+    pub async fn unassign(&self, token: &str, task_ids: &[String]) -> TestResponse {
+        self.post(
+            "/tasks/unassign",
+            Some(token),
+            json!({ "task_ids": task_ids }),
+        )
+        .await
+    }
+}

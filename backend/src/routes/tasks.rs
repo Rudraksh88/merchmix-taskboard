@@ -10,12 +10,12 @@ use crate::{
     auth::AuthUser,
     dto::{
         AssignTasksRequest, AssignTasksResponse, CreateTaskRequest, MyTasksResponse, TaskDto,
-        TaskListResponse, UpdateTaskRequest,
+        TaskListResponse, UnassignTasksRequest, UpdateTaskRequest,
     },
     error::{AppError, AppResult, ErrorBody},
     extract::{ApiJson, ApiPath},
     logging::CACHE_HEADER,
-    services::tasks::{self as service, ASSIGN_FORBIDDEN, CREATE_FORBIDDEN},
+    services::tasks::{self as service, ASSIGN_FORBIDDEN, CREATE_FORBIDDEN, UNASSIGN_FORBIDDEN},
     state::AppState,
 };
 
@@ -82,6 +82,31 @@ pub async fn assign(
     user.require_admin(ASSIGN_FORBIDDEN)?;
     let ApiJson(req) = payload?;
     Ok(Json(service::assign(&state, &user, req).await?))
+}
+
+/// Clears the assignee of the selected tasks, all or nothing (admin only).
+/// Already-unassigned tasks are accepted and left unchanged.
+#[utoipa::path(
+    post, path = "/tasks/unassign", tag = "tasks",
+    request_body = UnassignTasksRequest,
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "The tasks, now unassigned", body = TaskListResponse),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 404, description = "Unknown task id", body = ErrorBody),
+        (status = 422, body = ErrorBody),
+    )
+)]
+pub async fn unassign(
+    State(state): State<AppState>,
+    user: AuthUser,
+    payload: Result<ApiJson<UnassignTasksRequest>, AppError>,
+) -> AppResult<Json<TaskListResponse>> {
+    user.require_admin(UNASSIGN_FORBIDDEN)?;
+    let ApiJson(req) = payload?;
+    let tasks = service::unassign(&state, &user, req).await?;
+    Ok(Json(TaskListResponse { tasks }))
 }
 
 /// Partially updates a task. Admin: any field. Staff: only `status` of their own tasks.

@@ -29,5 +29,17 @@ export const actions: Actions = {
 		});
 		if (!res.ok) return failFrom(res);
 		return { assigned: res.data.tasks.length, assignee: res.data.assignee.email };
+	},
+	unassign: async ({ request, locals }) => {
+		if (!locals.token) redirect(303, '/login');
+		const fd = await request.formData();
+		const ids = fd.getAll('task_ids').map(String);
+		const res = await apiFetch<{ tasks: Task[] }>('/tasks/unassign', {
+			method: 'POST',
+			token: locals.token,
+			body: { task_ids: ids }
+		});
+		if (!res.ok) return failFrom(res);
+		return { unassigned: res.data.tasks.length };
 	}
 };

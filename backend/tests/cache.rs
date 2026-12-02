@@ -134,3 +134,23 @@ async fn dev_reset_clears_tasks_and_cache(pool: PgPool) {
     let all = app.get("/tasks", Some(&admin)).await;
     assert!(all.body["tasks"].as_array().unwrap().is_empty());
 }
+
+#[sqlx::test]
+async fn unassign_invalidates_previous_assignee_cache(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (admin, bond) = app.tokens().await;
+    let ids = app
+        .create_tasks(&admin, &["high", "medium", "low", "low"])
+        .await;
+    app.assign(&admin, &ids, BOND_EMAIL).await;
+    app.my_tasks(&bond).await;
+    assert_eq!(app.my_tasks(&bond).await.body["cache"]["hit"], true);
+
+    app.unassign(&admin, &ids[3..])
+        .await
+        .assert_status(StatusCode::OK);
+
+    let res = app.my_tasks(&bond).await;
+    assert_eq!(res.body["cache"]["hit"], false);
+    assert_eq!(res.body["summary"]["total_assigned_tasks"], 3);
+}

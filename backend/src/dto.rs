@@ -44,6 +44,11 @@ pub struct AssignTasksRequest {
     pub assignee_email: String,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UnassignTasksRequest {
+    pub task_ids: Vec<Uuid>,
+}
+
 /// Partial update. Staff may only send `status`, and only for their own tasks.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

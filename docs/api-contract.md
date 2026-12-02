@@ -101,6 +101,13 @@ All-or-nothing. `200 {"assignee":User,"tasks":[Task,...]}`.
 Unknown task id or user: `404`. Empty `task_ids`: `422`. Staff caller: `403`.
 Invalidates the task cache of the new assignee and of any previous assignee.
 
+### `POST /tasks/unassign` (admin)
+Added after the original spec (see README, "Requirements beyond the spec").
+Body `{"task_ids":["uuid",...]}`.
+Clears the assignee of every listed task, all or nothing. `200 {"tasks":[Task,...]}` (each with `assigned_to: null`).
+Already-unassigned tasks are accepted and left unchanged. Unknown task id: `404`. Empty `task_ids`: `422`. Staff caller: `403` ("Only admins can unassign tasks").
+Invalidates the task cache of every user who lost a task.
+
 ### `PATCH /tasks/{id}` (admin: any field; staff: only `status` of a task assigned to them)
 Body: any of `{"title","description","status","priority"}`.
 `200 Task`. Invalidates the assignee's task cache.
